@@ -29,3 +29,16 @@ npm start
 ```
 
 La aplicación publicada guarda los datos de cada usuario en PostgreSQL. En desarrollo utiliza PGlite local. Esta aplicación es independiente del portafolio ubicado en la raíz del repositorio.
+
+## Cuentas y seguridad
+
+Cada persona crea una cuenta con correo electrónico y contraseña, verifica su correo y accede únicamente a sus propios pagos. La cuenta incluye verificación en dos pasos opcional, recuperación de contraseña, cierre de sesiones, registro de actividad de seguridad y eliminación de cuenta.
+
+Para enviar correos en la aplicación publicada, configura:
+
+- `RESEND_API_KEY`: clave de API de Resend.
+- `AUTH_EMAIL_FROM`: dirección remitente de un dominio verificado en Resend (opcional; el remitente de prueba de Resend tiene restricciones).
+
+En desarrollo local, si no hay servicio de correo, los mensajes aparecen en el correo de prueba local. Mientras el servicio no esté configurado en la aplicación publicada, el usuario anterior de la aplicación privada puede seguir accediendo a sus datos y vincularlos después a una cuenta nueva.
+
+Las contraseñas se almacenan con scrypt. Los pagos y los secretos de verificación en dos pasos se cifran con AES-256-GCM. La clave de cifrado se genera automáticamente y se conserva en la base de datos; para una protección mayor antes de un lanzamiento comercial, conviene administrar esta clave en un servicio independiente de gestión de claves.

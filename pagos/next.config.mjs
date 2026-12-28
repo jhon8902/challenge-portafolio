@@ -6,6 +6,9 @@ export default {
   serverExternalPackages: ["@electric-sql/pglite", "pg"],
   turbopack: { root },
   outputFileTracingRoot: root,
-  outputFileTracingIncludes: { "/api/data": ["./migrations/**"] },
+  outputFileTracingIncludes: {
+    "/api/data": ["./migrations/**"],
+    "/api/auth": ["./migrations/**"],
+  },
   poweredByHeader: false,
 };

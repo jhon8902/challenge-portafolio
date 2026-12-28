@@ -23,6 +23,28 @@ export async function sql(text, params = []) {
   return (await (await cache.dbLocal).query(text, params)).rows;
 }
 
+export async function transaction(fn) {
+  if (databaseUrl !== "") {
+    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    const client = await cache.dbPool.connect();
+    try {
+      await client.query("begin");
+      const result = await fn(async (text, params = []) => (await client.query(text, params)).rows);
+      await client.query("commit");
+      return result;
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  // Ensure the local database is initialized and enforce published-host checks.
+  await sql("select 1");
+  const db = await cache.dbLocal;
+  return db.transaction(async (tx) => fn(async (text, params = []) => (await tx.query(text, params)).rows));
+}
+
 async function startLocal() {
   const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
   try {

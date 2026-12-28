@@ -21,6 +21,8 @@ import {
   SampleTag, Status, download,
 } from "./ui.jsx";
 import { BillForm, ConfirmDialog, PayForm } from "./Forms.jsx";
+import AccountSecurity from "./AccountSecurity.jsx";
+import { LogOut } from "lucide-react";
 
 const NAV = [
   { id: "resumen", label: "Resumen", mobile: "Inicio", icon: LayoutDashboard },
@@ -75,7 +77,8 @@ async function showNotification(title, options = {}) {
   };
 }
 
-export default function PaymentsApp() {
+export default function PaymentsApp({ account, onLogout, onAccountChange }) {
+  const accountId = account.id;
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -100,8 +103,12 @@ export default function PaymentsApp() {
     if (locked.current) return;
     const request = ++sequence.current;
     try {
-      const response = await fetch("/api/data", { cache: "no-store" });
+      const response = await fetch("/api/data", { cache: "no-store", headers: { "X-AlDia-Account": accountId } });
       const body = await response.json();
+      if (response.status === 401) {
+        window.dispatchEvent(new CustomEvent("al-dia-session-ended", { detail: body.error }));
+        return;
+      }
       if (!response.ok) throw new Error(body.error || "No pudimos cargar tus pagos.");
       if (request !== sequence.current || locked.current) return;
       if (!store.current || body.version !== store.current.version) apply(body);
@@ -111,7 +118,7 @@ export default function PaymentsApp() {
         setLoadError(error.message || "No pudimos cargar tus pagos.");
       }
     }
-  }, [apply]);
+  }, [apply, accountId]);
 
   useEffect(() => {
     setNow(new Date());
@@ -162,6 +169,16 @@ export default function PaymentsApp() {
   }, [load]);
 
   useEffect(() => {
+    const show = (event) => setToast({ message: event.detail, error: true });
+    window.addEventListener("al-dia-logout-error", show);
+    window.addEventListener("al-dia-auth-warning", show);
+    return () => {
+      window.removeEventListener("al-dia-logout-error", show);
+      window.removeEventListener("al-dia-auth-warning", show);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), toast.undo ? 9000 : 5000);
     return () => clearTimeout(timer);
@@ -177,10 +194,14 @@ export default function PaymentsApp() {
       const next = validateData(transform(store.current.data));
       const response = await fetch("/api/data", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-AlDia-Account": accountId, "X-AlDia-Activity": "1" },
         body: JSON.stringify({ data: next, version: store.current.version }),
       });
       const body = await response.json();
+      if (response.status === 401) {
+        window.dispatchEvent(new CustomEvent("al-dia-session-ended", { detail: body.error }));
+        return { error: body.error };
+      }
       if (response.status === 409 && body.data) {
         apply({ data: body.data, version: body.version });
         setModal(null);
@@ -206,7 +227,7 @@ export default function PaymentsApp() {
       locked.current = false;
       setBusy(false);
     }
-  }, [apply]);
+  }, [apply, accountId]);
 
   const report = useCallback(async (promise) => {
     const result = await promise;
@@ -451,6 +472,7 @@ export default function PaymentsApp() {
           <div className="topbar-date"><CalendarDays size={17} /><span>{capitalize(formatDate(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" }))}</span></div>
           <div className="topbar-right">
             <span className="save-state" role="status"><CloudCheck size={16} />{busy ? "Guardando…" : "Guardado"}</span>
+            <button className="button secondary account-logout" onClick={onLogout} aria-label={account.legacy ? "Ir al inicio de sesión" : "Cerrar sesión"} title={account.legacy ? "Ir al inicio de sesión" : `Cerrar sesión: ${account.email}`}><LogOut size={16} /><span>{account.legacy ? "Crear cuenta" : "Salir"}</span></button>
             <button className="currency-pill" onClick={() => navigate("configuracion")} aria-label={`Moneda: ${currency}. Cambiar configuración`}>{currency}</button>
             <button className="icon-button notification-button" aria-label={`Recordatorios: ${unread.length} sin leer`} onClick={() => setModal({ type: "reminders" })}>
               <Bell size={21} />
@@ -593,6 +615,8 @@ export default function PaymentsApp() {
             />
           )}
           {view === "configuracion" && (
+            <>
+            <AccountSecurity account={account} data={data} onLogout={onLogout} onAccountChange={onAccountChange} />
             <SettingsView
               key={JSON.stringify(data.settings)}
               data={data}
@@ -609,6 +633,7 @@ export default function PaymentsApp() {
               setModal={setModal}
               setToast={setToast}
             />
+            </>
           )}
         </main>
       </div>

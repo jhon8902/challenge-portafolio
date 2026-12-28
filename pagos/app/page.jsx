@@ -1,5 +1,5 @@
-import PaymentsApp from "../components/PaymentsApp.jsx";
+import AuthGate from "../components/AuthGate.jsx";
 
 export default function Page() {
-  return <PaymentsApp />;
+  return <AuthGate />;
 }
