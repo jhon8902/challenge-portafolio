@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  addSamples, calendarFile, historyCSV, initialData, markPaid, nextDate,
+  addSamples, calendarFile, finalInstallmentDate, occurrences, historyCSV, initialData, markPaid, nextDate,
   reminders, removeSamples, todayIn, undoPaid, validateData,
 } from "../lib/model.mjs";
 
@@ -66,4 +66,42 @@ test("exporta calendario y protege el contenido de archivos CSV", () => {
     amount: 100, paidDate: "2028-01-30", method: "otro",
   });
   assert.match(historyCSV(paid.history, "COP"), /'=1\+1/);
+});
+
+test("registra cuotas de un crédito y finaliza después de la última", () => {
+  const creditBill = bill({
+    name: "Crédito", category: "creditos", amount: 762866,
+    dueDate: "2027-01-09", anchorDay: 9,
+    credit: { principal: 20000000, total: 36, paid: 12 },
+  });
+  const data = validateData({ ...initialData(), bills: [creditBill] });
+  assert.equal(finalInstallmentDate(creditBill), "2028-12-09");
+
+  const paid = validateData(markPaid(data, "bill-1", {
+    amount: 762866, paidDate: "2027-01-09", method: "transferencia", nextAmount: 762850,
+  }));
+  assert.equal(paid.bills[0].credit.paid, 13);
+  assert.equal(paid.bills[0].amount, 762850);
+  assert.equal(paid.history[0].installment.number, 13);
+  assert.deepEqual(undoPaid(paid, paid.history[0].id), data);
+
+  const last = { ...data, bills: [{ ...creditBill, credit: { ...creditBill.credit, paid: 34 } }] };
+  const events = occurrences(last.bills[0], "2027-01-01", "2028-01-01");
+  assert.deepEqual(events.map((e) => e.installmentNumber), [35, 36]);
+  const ics = calendarFile(last, "2027-01-01");
+  assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 2);
+
+  const penultimate = markPaid(last, "bill-1", { amount: 762866, paidDate: "2027-01-09", method: "otro" });
+  const finished = validateData(markPaid(penultimate, "bill-1", { amount: 762866, paidDate: "2027-02-09", method: "otro" }));
+  assert.equal(finished.bills[0].completed, true);
+  assert.equal(finished.bills[0].credit.paid, 36);
+  assert.equal(reminders(finished, "2027-03-01").length, 0);
+  const restored = undoPaid(finished, finished.history[0].id);
+  assert.equal(restored.bills[0].completed, false);
+  assert.equal(restored.bills[0].credit.paid, 35);
+
+  assert.throws(() => validateData({
+    ...data,
+    bills: [{ ...creditBill, credit: { principal: null, total: 12, paid: 13 } }],
+  }));
 });

@@ -6,6 +6,7 @@ Aplicación en español para organizar administración, servicios, suscripciones
 
 - Crear, editar y eliminar pagos únicos o recurrentes.
 - Registrar pagos, consultar el historial y deshacer registros.
+- Controlar créditos con valor inicial, cuotas pagadas y pendientes, valor ajustable de cada cuota y finalización automática.
 - Recordatorios dentro de la aplicación y notificaciones del navegador.
 - Calendario mensual y exportación `.ics` con alertas.
 - Gráficos de pagos mensuales y distribución por categoría.

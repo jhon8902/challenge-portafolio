@@ -12,7 +12,7 @@ import {
   CATEGORIES, CURRENCIES, FREQUENCIES, METHODS, REMINDERS, TIMEZONES,
   activeBills, addDays, addMonths, addSamples, calendarFile, canUndo,
   capitalize, diffDays, dueText, formatDate, hasSamples, historyCSV,
-  initialData, markPaid, money, monthName, nextDate, occurrences,
+  followingPaymentDate, initialData, markPaid, money, monthName, nextDate, occurrences,
   reminderLabel, reminders, removeSamples, sortedHistory, statusOf,
   sum, timeIn, todayIn, undoPaid, validateData,
 } from "../lib/model.mjs";
@@ -651,7 +651,9 @@ export default function PaymentsApp() {
                 entryId = next.history[0].id;
                 return next;
               },
-              modal.bill.frequency === "once" ? "Pago registrado en tu historial." : "Pago registrado. El siguiente vencimiento ya está programado.",
+              !followingPaymentDate(modal.bill)
+                ? (modal.bill.credit ? "Última cuota registrada. El crédito quedó finalizado." : "Pago registrado en tu historial.")
+                : "Pago registrado. El siguiente vencimiento ya está programado.",
               { undo: (current) => undoPaid(current, entryId) },
             );
           }}
@@ -866,7 +868,7 @@ function CalendarView({ data, today, actions, openAdd, exportCalendar }) {
               <div className="day-payment" key={e.id}>
                 <div className="day-payment-top">
                   <CategoryIcon category={e.category} small />
-                  <div><strong>{e.name}</strong><span>{money(e.amount, data.settings.currency)}</span></div>
+                      <div><strong>{e.name}</strong><span>{money(e.amount, data.settings.currency)}</span>{e.credit && <span>Cuota {e.installmentNumber} de {e.credit.total}</span>}</div>
                 </div>
                 {e.sample && <SampleTag />}
                 {e.projected ? (
@@ -943,7 +945,7 @@ function HistoryView({ data, busy, onUndo, onDelete }) {
                 <CategoryIcon category={h.category} />
                 <div className="bill-title">
                   <div className="bill-name"><strong>{h.name}</strong>{h.sample && <SampleTag />}</div>
-                  <span className="muted small-text">{CATEGORIES[h.category].label} · {METHODS[h.method]}</span>
+                  <span className="muted small-text">{CATEGORIES[h.category].label} · {METHODS[h.method]}{h.installment ? ` · Cuota ${h.installment.number} de ${h.installment.total}` : ""}</span>
                   {h.notes && <span className="history-notes">{h.notes}</span>}
                 </div>
               </div>

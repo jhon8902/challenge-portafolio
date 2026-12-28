@@ -81,6 +81,21 @@ export function Status({ bill, today }) {
   return <span className={`status ${status}`}>{status === "paid" ? "Pagado" : dueText(bill.dueDate, today)}</span>;
 }
 
+export function CreditProgress({ credit }) {
+  const remaining = credit.total - credit.paid;
+  const percent = Math.round((credit.paid / credit.total) * 100);
+  return (
+    <div className="credit-progress">
+      <span>
+        {remaining === 0
+          ? `Crédito finalizado · ${credit.total} de ${credit.total} cuotas pagadas`
+          : `Cuota ${credit.paid + 1} de ${credit.total} · ${remaining === 1 ? "Queda 1 cuota" : `Quedan ${remaining} cuotas`}`}
+      </span>
+      <progress value={credit.paid} max={credit.total} aria-label={`${credit.paid} de ${credit.total} cuotas pagadas (${percent}%)`} />
+    </div>
+  );
+}
+
 export function SampleTag() {
   return <span className="sample-tag">Ejemplo</span>;
 }
@@ -114,6 +129,7 @@ export function BillList({ bills, data, today, onPay, onEdit, onDelete, busy, co
                 {bill.sample && <SampleTag />}
               </div>
               <span className="muted small-text">{CATEGORIES[bill.category].label} · {FREQUENCIES[bill.frequency].label}</span>
+              {bill.credit && <CreditProgress credit={bill.credit} />}
             </div>
           </div>
           <div className="bill-date">

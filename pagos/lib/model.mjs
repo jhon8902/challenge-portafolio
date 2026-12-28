@@ -200,8 +200,14 @@ export function occurrences(bill, start, end, limit = 1000) {
   let date = bill.dueDate;
   // Bound iterations even for imported data with very old weekly dates.
   for (let i = 0; date && date <= end && i < 20000; i++) {
+    if (bill.credit && bill.credit.paid + i >= bill.credit.total) break;
     if (date >= start) {
-      result.push({ ...bill, dueDate: date, projected: i > 0 });
+      result.push({
+        ...bill,
+        dueDate: date,
+        projected: i > 0,
+        ...(bill.credit ? { installmentNumber: bill.credit.paid + i + 1 } : {}),
+      });
       if (result.length >= limit) break;
     }
     date = nextDate(bill, date);
@@ -209,13 +215,27 @@ export function occurrences(bill, start, end, limit = 1000) {
   return result;
 }
 
+export function finalInstallmentDate(bill) {
+  if (!bill.credit) return null;
+  let date = bill.dueDate;
+  const remaining = bill.credit.total - bill.credit.paid;
+  for (let i = 1; i < remaining && date; i++) date = nextDate(bill, date);
+  return date;
+}
+
+export function followingPaymentDate(bill) {
+  if (bill.credit && bill.credit.paid + 1 >= bill.credit.total) return null;
+  return nextDate(bill);
+}
+
 export function markPaid(data, billId, payment) {
   const bill = data.bills.find((b) => b.id === billId);
   if (!bill || bill.completed) throw new Error("Este pago ya no está pendiente.");
   if (payment.dueDate && payment.dueDate !== bill.dueDate) throw new Error("La fecha de este pago cambió. Vuelve a intentarlo.");
-  const next = nextDate(bill);
+  const next = followingPaymentDate(bill);
   if (next && !isDate(next)) throw new Error("La siguiente fecha supera el rango permitido.");
   const after = { dueDate: next || bill.dueDate, completed: !next };
+  const nextAmount = bill.credit && next && payment.nextAmount != null ? payment.nextAmount : bill.amount;
   const entry = {
     id: uid(),
     billId: bill.id,
@@ -229,10 +249,22 @@ export function markPaid(data, billId, payment) {
     sample: bill.sample,
     createdAt: new Date().toISOString(),
     after,
+    ...(bill.credit ? {
+      installment: {
+        number: bill.credit.paid + 1,
+        total: bill.credit.total,
+        previousAmount: bill.amount,
+        nextAmount,
+      },
+    } : {}),
   };
   return {
     ...data,
-    bills: data.bills.map((b) => (b.id === billId ? { ...b, ...after } : b)),
+    bills: data.bills.map((b) => (b.id === billId ? {
+      ...b,
+      ...after,
+      ...(bill.credit ? { amount: nextAmount, credit: { ...bill.credit, paid: bill.credit.paid + 1 } } : {}),
+    } : b)),
     history: [entry, ...data.history],
   };
 }
@@ -247,6 +279,8 @@ export function canUndo(data, entry) {
   const entries = data.history.filter((h) => h.billId === bill.id);
   // History is stored newest-created first.
   if (entries[0]?.id !== entry.id) return false;
+  if (Boolean(bill.credit) !== Boolean(entry.installment)) return false;
+  if (bill.credit && (bill.credit.paid !== entry.installment.number || bill.credit.total !== entry.installment.total)) return false;
   return bill.dueDate === entry.after.dueDate && bill.completed === entry.after.completed;
 }
 
@@ -255,7 +289,15 @@ export function undoPaid(data, entryId) {
   if (!entry || !canUndo(data, entry)) throw new Error("Solo puedes deshacer el último registro de un pago si su fecha no ha cambiado.");
   return {
     ...data,
-    bills: data.bills.map((b) => (b.id === entry.billId ? { ...b, dueDate: entry.dueDate, completed: false } : b)),
+    bills: data.bills.map((b) => {
+      if (b.id !== entry.billId) return b;
+      const restored = { ...b, dueDate: entry.dueDate, completed: false };
+      if (entry.installment) {
+        restored.credit = { ...b.credit, paid: entry.installment.number - 1 };
+        if (b.amount === entry.installment.nextAmount) restored.amount = entry.installment.previousAmount;
+      }
+      return restored;
+    }),
     history: data.history.filter((h) => h.id !== entryId),
   };
 }
@@ -375,6 +417,18 @@ function bool(value) {
   return value;
 }
 
+function validateInstallment(i) {
+  if (
+    !i || typeof i !== "object" ||
+    !Number.isInteger(i.number) || !Number.isInteger(i.total) ||
+    i.number < 1 || i.total > 1200 || i.number > i.total
+  ) fail("Hay una cuota del historial que no es válida.");
+  const previousAmount = validAmount(i.previousAmount);
+  const nextAmount = validAmount(i.nextAmount);
+  if (previousAmount <= 0 || nextAmount <= 0) fail();
+  return { number: i.number, total: i.total, previousAmount, nextAmount };
+}
+
 export function validateData(input) {
   if (!input || typeof input !== "object" || Array.isArray(input) || input.schema !== 1) fail();
   const s = input.settings;
@@ -390,6 +444,22 @@ export function validateData(input) {
     if (!Number.isInteger(b.anchorDay) || b.anchorDay < 1 || b.anchorDay > 31) fail();
     const amount = validAmount(b.amount);
     if (amount <= 0) fail("El valor debe ser mayor que cero.");
+    let credit;
+    if (b.credit != null) {
+      const c = b.credit;
+      if (
+        typeof c !== "object" ||
+        !Number.isInteger(c.total) || c.total < 1 || c.total > 1200 ||
+        !Number.isInteger(c.paid) || c.paid < 0 || c.paid > c.total ||
+        b.frequency === "once" ||
+        b.completed !== (c.paid === c.total)
+      ) {
+        fail("Revisa el número de cuotas del crédito.");
+      }
+      const principal = c.principal == null ? null : validAmount(c.principal);
+      if (principal !== null && principal <= 0) fail("El valor inicial del crédito debe ser mayor que cero.");
+      credit = { principal, total: c.total, paid: c.paid };
+    }
     return {
       id: id(b.id),
       name: text(b.name, 100, true).trim(),
@@ -402,6 +472,7 @@ export function validateData(input) {
       notes: text(b.notes ?? "", 500),
       sample: bool(b.sample),
       completed: bool(b.completed),
+      ...(credit ? { credit } : {}),
     };
   });
   const history = input.history.map((h) => {
@@ -421,6 +492,7 @@ export function validateData(input) {
       sample: bool(h.sample),
       createdAt: text(h.createdAt, 40, true),
       after: h.after == null ? null : { dueDate: date(h.after.dueDate), completed: bool(h.after.completed) },
+      ...(h.installment != null ? { installment: validateInstallment(h.installment) } : {}),
     };
   });
   if (new Set(bills.map((b) => b.id)).size !== bills.length || new Set(history.map((h) => h.id)).size !== history.length) {
@@ -491,11 +563,15 @@ export function calendarFile(data, today, onlyId = null) {
   for (const bill of activeBills(data)) {
     if (onlyId && bill.id !== onlyId) continue;
     const dates = [bill.dueDate];
+    const installmentNumbers = new Map();
+    if (bill.credit) installmentNumbers.set(bill.dueDate, bill.credit.paid + 1);
     for (const o of occurrences(bill, today, end, 120)) {
       if (o.dueDate !== bill.dueDate) dates.push(o.dueDate);
+      if (bill.credit) installmentNumbers.set(o.dueDate, o.installmentNumber);
     }
     for (const d of dates) {
-      const title = `Pagar: ${bill.name}${bill.sample ? " (ejemplo)" : ""}`;
+      const installment = bill.credit ? ` — cuota ${installmentNumbers.get(d)} de ${bill.credit.total}` : "";
+      const title = `Pagar: ${bill.name}${installment}${bill.sample ? " (ejemplo)" : ""}`;
       lines.push(
         "BEGIN:VEVENT",
         `UID:${bill.id}-${compact(d)}@al-dia-pagos`,
@@ -533,7 +609,7 @@ export function historyCSV(history, currency) {
     return `"${s.replace(/"/g, '""')}"`;
   };
   const rows = [
-    ["Pago", "Categoría", "Valor", "Moneda", "Vencimiento", "Fecha de pago", "Medio de pago", "Notas", "Ejemplo"],
+    ["Pago", "Categoría", "Valor", "Moneda", "Vencimiento", "Fecha de pago", "Medio de pago", "Notas", "Ejemplo", "Cuota"],
     ...history.map((h) => [
       h.name,
       CATEGORIES[h.category].label,
@@ -544,6 +620,7 @@ export function historyCSV(history, currency) {
       METHODS[h.method],
       h.notes,
       h.sample ? "Sí" : "No",
+      h.installment ? `${h.installment.number} de ${h.installment.total}` : "",
     ]),
   ];
   return "\uFEFF" + rows.map((r) => r.map(cell).join(";")).join("\r\n");
